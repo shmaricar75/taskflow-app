@@ -1,59 +1,119 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Task, TaskFilter } from "@/types/task";
-import { loadTasks, saveTasks } from "@/lib/storage";
 import { TaskForm } from "@/components/TaskForm";
 import { TaskFilters } from "@/components/TaskFilters";
 import { TaskItem } from "@/components/TaskItem";
 
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: string };
+    return data.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function TaskFlowApp() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [filter, setFilter] = useState<TaskFilter>("all");
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  // Hydrate from localStorage on client mount
-  useEffect(() => {
-    setTasks(loadTasks());
-    setIsLoaded(true);
+  const fetchTasks = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/tasks", { cache: "no-store" });
+      if (!res.ok) {
+        throw new Error(await parseErrorMessage(res, "Failed to load tasks."));
+      }
+      const data = (await res.json()) as Task[];
+      setTasks(data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not load tasks from server."
+      );
+    } finally {
+      setIsLoading(false);
+    }
   }, []);
 
-  // Persist to localStorage whenever tasks change after initial hydration
   useEffect(() => {
-    if (isLoaded) {
-      saveTasks(tasks);
+    void fetchTasks();
+  }, [fetchTasks]);
+
+  async function handleAddTask(title: string, description?: string) {
+    setError(null);
+    const res = await fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, description }),
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorMessage(res, "Failed to create task.");
+      setError(msg);
+      throw new Error(msg);
     }
-  }, [tasks, isLoaded]);
 
-  function handleAddTask(title: string, description?: string) {
-    const newTask: Task = {
-      id: crypto.randomUUID(),
-      title,
-      description,
-      completed: false,
-      createdAt: Date.now(),
-    };
-    setTasks((prev) => [newTask, ...prev]);
+    const created = (await res.json()) as Task;
+    setTasks((prev) => [created, ...prev]);
   }
 
-  function handleToggleTask(id: string) {
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === id ? { ...task, completed: !task.completed } : task
-      )
-    );
+  async function handleToggleTask(id: string) {
+    const target = tasks.find((t) => t.id === id);
+    if (!target) return;
+
+    setError(null);
+    const res = await fetch(`/api/tasks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ completed: !target.completed }),
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorMessage(res, "Failed to update task.");
+      setError(msg);
+      throw new Error(msg);
+    }
+
+    const updated = (await res.json()) as Task;
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   }
 
-  function handleUpdateTask(id: string, title: string, description?: string) {
-    setTasks((prev) =>
-      prev.map((task) =>
-        task.id === id ? { ...task, title, description } : task
-      )
-    );
+  async function handleUpdateTask(id: string, title: string, description?: string) {
+    setError(null);
+    const res = await fetch(`/api/tasks/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, description: description ?? null }),
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorMessage(res, "Failed to update task.");
+      setError(msg);
+      throw new Error(msg);
+    }
+
+    const updated = (await res.json()) as Task;
+    setTasks((prev) => prev.map((t) => (t.id === id ? updated : t)));
   }
 
-  function handleDeleteTask(id: string) {
-    setTasks((prev) => prev.filter((task) => task.id !== id));
+  async function handleDeleteTask(id: string) {
+    setError(null);
+    const res = await fetch(`/api/tasks/${id}`, {
+      method: "DELETE",
+    });
+
+    if (!res.ok) {
+      const msg = await parseErrorMessage(res, "Failed to delete task.");
+      setError(msg);
+      throw new Error(msg);
+    }
+
+    setTasks((prev) => prev.filter((t) => t.id !== id));
   }
 
   const counts = {
@@ -92,7 +152,7 @@ export function TaskFlowApp() {
               TaskFlow
             </h1>
             <p className="text-xs text-slate-500">
-              Team UX Prototype &middot; Saved locally in browser
+              Team Workspace &middot; Connected to Neon Postgres
             </p>
           </div>
         </div>
@@ -105,6 +165,32 @@ export function TaskFlowApp() {
       <main className="space-y-5">
         <TaskForm onAddTask={handleAddTask} />
 
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+          >
+            <span>{error}</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void fetchTasks()}
+                className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-200 transition hover:bg-rose-100"
+              >
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-xs font-semibold text-rose-600 hover:bg-rose-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         <TaskFilters
           activeFilter={filter}
           counts={counts}
@@ -112,9 +198,13 @@ export function TaskFlowApp() {
         />
 
         <section aria-label="Task list">
-          {!isLoaded ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center">
-              <p className="text-sm text-slate-500">Loading tasks...</p>
+          {isLoading ? (
+            <div className="flex items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-white p-8 text-center">
+              <span
+                className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"
+                aria-hidden="true"
+              />
+              <p className="text-sm text-slate-600">Loading tasks...</p>
             </div>
           ) : filteredTasks.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">

@@ -5,9 +5,9 @@ import type { Task } from "@/types/task";
 
 interface TaskItemProps {
   task: Task;
-  onToggle: (id: string) => void;
-  onUpdate: (id: string, title: string, description?: string) => void;
-  onDelete: (id: string) => void;
+  onToggle: (id: string) => Promise<void>;
+  onUpdate: (id: string, title: string, description?: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
 }
 
 export function TaskItem({
@@ -18,6 +18,7 @@ export function TaskItem({
 }: TaskItemProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
   const [editTitle, setEditTitle] = useState(task.title);
   const [editDescription, setEditDescription] = useState(task.description ?? "");
   const [editError, setEditError] = useState("");
@@ -35,7 +36,7 @@ export function TaskItem({
     setEditError("");
   }
 
-  function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmedTitle = editTitle.trim();
 
@@ -45,9 +46,36 @@ export function TaskItem({
     }
 
     const trimmedDesc = editDescription.trim();
-    onUpdate(task.id, trimmedTitle, trimmedDesc || undefined);
-    setIsEditing(false);
-    setEditError("");
+    setIsBusy(true);
+    try {
+      await onUpdate(task.id, trimmedTitle, trimmedDesc || undefined);
+      setIsEditing(false);
+      setEditError("");
+    } catch {
+      // Error banner is shown by TaskFlowApp
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleToggleClick() {
+    setIsBusy(true);
+    try {
+      await onToggle(task.id);
+    } catch {
+      // Error banner is shown by TaskFlowApp
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    setIsBusy(true);
+    try {
+      await onDelete(task.id);
+    } catch {
+      setIsBusy(false);
+    }
   }
 
   if (isEditing) {
@@ -65,11 +93,12 @@ export function TaskItem({
               id={`edit-title-${task.id}`}
               type="text"
               value={editTitle}
+              disabled={isBusy}
               onChange={(e) => {
                 setEditTitle(e.target.value);
                 if (editError) setEditError("");
               }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60"
               autoFocus
             />
             {editError && (
@@ -90,25 +119,28 @@ export function TaskItem({
               id={`edit-desc-${task.id}`}
               rows={2}
               value={editDescription}
+              disabled={isBusy}
               onChange={(e) => setEditDescription(e.target.value)}
               placeholder="Optional description..."
-              className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none"
+              className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 focus:outline-none disabled:opacity-60"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
             <button
               type="button"
+              disabled={isBusy}
               onClick={handleCancelEdit}
-              className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="cursor-pointer rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+              disabled={isBusy}
+              className="cursor-pointer rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
             >
-              Save Changes
+              {isBusy ? "Saving..." : "Save Changes"}
             </button>
           </div>
         </form>
@@ -122,10 +154,11 @@ export function TaskItem({
         <button
           type="button"
           role="checkbox"
+          disabled={isBusy}
           aria-checked={task.completed}
           aria-label={`Mark "${task.title}" as ${task.completed ? "incomplete" : "complete"}`}
-          onClick={() => onToggle(task.id)}
-          className={`mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border transition focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:outline-none ${
+          onClick={handleToggleClick}
+          className={`mt-0.5 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border transition focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:outline-none disabled:opacity-60 ${
             task.completed
               ? "border-indigo-600 bg-indigo-600 text-white"
               : "border-slate-300 bg-white text-transparent hover:border-indigo-500"
@@ -184,15 +217,17 @@ export function TaskItem({
             </span>
             <button
               type="button"
-              onClick={() => onDelete(task.id)}
-              className="cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-700"
+              disabled={isBusy}
+              onClick={handleConfirmDelete}
+              className="cursor-pointer rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-60"
             >
-              Confirm
+              {isBusy ? "Deleting..." : "Confirm"}
             </button>
             <button
               type="button"
+              disabled={isBusy}
               onClick={() => setIsConfirmingDelete(false)}
-              className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
             >
               Cancel
             </button>
@@ -201,15 +236,17 @@ export function TaskItem({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={isBusy}
               onClick={handleStartEdit}
-              className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50"
+              className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 disabled:opacity-60"
             >
               Edit
             </button>
             <button
               type="button"
+              disabled={isBusy}
               onClick={() => setIsConfirmingDelete(true)}
-              className="cursor-pointer rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
+              className="cursor-pointer rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 transition hover:border-rose-300 hover:bg-rose-50 disabled:opacity-60"
             >
               Delete
             </button>
